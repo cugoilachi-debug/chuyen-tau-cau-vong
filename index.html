@@ -1,0 +1,1638 @@
+
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chuyến tàu cầu vồng - Dài hơn ngắn hơn</title>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;
+ overflow:hidden;
+ background:#bce8ff;
+ font-family:Arial,sans-serif;
+}
+canvas{
+ display:block;
+ width:100vw;
+ height:100vh;
+ touch-action:none;
+}
+#header{
+ position:absolute;
+ top:8px;
+ width:100%;
+ text-align:center;
+ pointer-events:none;
+}
+h1{
+ color:#207b65;
+ font-size:clamp(20px,3vw,38px);
+ margin:4px;
+ text-shadow:2px 2px white;
+}
+#question{
+ display:inline-block;
+ background:#fff7c8;
+ border:4px solid #ffc44e;
+ border-radius:24px;
+ padding:10px 22px;
+ font-size:clamp(18px,2.8vw,35px);
+ font-weight:bold;
+ color:#a65322;
+}
+#score{
+ position:absolute;
+ left:10px;
+ top:10px;
+ background:white;
+ border-radius:16px;
+ padding:10px;
+ color:#c58a00;
+ font-size:22px;
+ font-weight:bold;
+}
+#video{
+ position:absolute;
+ right:12px;
+ bottom:70px;
+ width:110px;
+ max-width:15vw;
+ transform:scaleX(-1);
+ border:4px solid white;
+ border-radius:15px;
+ pointer-events:none;
+}
+#status{
+ position:absolute;
+ bottom:48px;
+ right:10px;
+ background:white;
+ border-radius:10px;
+ padding:5px 10px;
+ font-size:12px;
+}
+#controls{
+ position:absolute;
+ bottom:8px;
+ width:100%;
+ display:flex;
+ justify-content:center;
+ flex-wrap:wrap;
+ gap:8px;
+}
+button{
+ background:#238e68;
+ color:white;
+ border:none;
+ border-radius:16px;
+ padding:12px 18px;
+ font-size:17px;
+ font-weight:bold;
+ cursor:pointer;
+ box-shadow:0 4px 0 #146849;
+}
+#overlay{
+ position:absolute;
+ inset:0;
+ background:#285d65cc;
+ display:flex;
+ align-items:center;
+ justify-content:center;
+ z-index:20;
+}
+.panel{
+ background:#fff8df;
+ border:6px solid #ffca58;
+ border-radius:30px;
+ width:min(720px,92vw);
+ padding:28px;
+ text-align:center;
+}
+.panel p{
+ font-size:21px;
+ line-height:1.5;
+}
+.panel button{margin:8px}
+#feedback{
+ position:absolute;
+ left:50%;
+ top:48%;
+ transform:translate(-50%,-50%);
+ background:white;
+ padding:18px 28px;
+ border-radius:24px;
+ color:#249759;
+ font-size:clamp(22px,4vw,45px);
+ font-weight:bold;
+ text-align:center;
+ display:none;
+ pointer-events:none;
+ z-index:10;
+}
+</style>
+</head>
+
+<body>
+
+<canvas id="game"></canvas>
+
+<div id="header">
+ <h1>🚂 CHUYẾN TÀU CẦU VỒNG</h1>
+ <div id="question">Bé đã sẵn sàng chưa?</div>
+</div>
+
+<div id="score">⭐ 0/12</div>
+
+<video id="video" autoplay playsinline muted></video>
+<div id="status">Camera chưa bật</div>
+<div id="feedback"></div>
+
+<div id="controls">
+ <button onclick="repeatQuestion()">🔊 Đọc lại</button>
+ <button onclick="fullScreen()">⛶ Toàn màn hình</button>
+ <button onclick="location.reload()">🔄 Chơi lại</button>
+</div>
+
+<div id="overlay">
+ <div class="panel" id="panel">
+  <div style="font-size:80px">🌈 🚂 🏠</div>
+  <h1>CHUYẾN TÀU CẦU VỒNG</h1>
+  <p>
+   Bé hãy tìm đồ vật dài hơn hoặc ngắn hơn
+   để giúp đoàn tàu chở quà về nhà nhé!
+  </p>
+  <button onclick="startGame(true)">
+   📷 Chơi bằng bàn tay
+  </button>
+  <button onclick="startGame(false)">
+   🖱️ Chơi bằng chuột
+  </button>
+ </div>
+</div>
+
+<script>
+
+// =================================
+// CẤU HÌNH
+// =================================
+
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+const video=document.getElementById("video");
+
+let W,H;
+
+function resize(){
+ W=canvas.width=innerWidth;
+ H=canvas.height=innerHeight;
+}
+
+resize();
+window.addEventListener("resize",resize);
+
+// Thời gian giữ tay để chọn
+const HOLD_TIME=800;
+
+// Chiều dài vật ngắn bằng 55% vật dài
+const SHORT_RATIO=0.55;
+
+// =================================
+// 12 CÂU HỎI
+// =================================
+
+const questions=[
+ {name:"chiếc khăn mặt",shape:"towel",color:"#EF709D",long:true},
+ {name:"bàn chải đánh răng",shape:"brush",color:"#36B5D5",long:false},
+ {name:"chiếc thìa",shape:"spoon",color:"#F2B93E",long:true},
+ {name:"chiếc đũa",shape:"chopstick",color:"#B67B45",long:false},
+ {name:"chiếc lược",shape:"comb",color:"#A779D9",long:true},
+ {name:"chiếc bút chì",shape:"pencil",color:"#F4B83D",long:false},
+ {name:"dải ruy băng",shape:"ribbon",color:"#E95C91",long:true},
+ {name:"chiếc thắt lưng",shape:"belt",color:"#B57A45",long:false},
+ {name:"chiếc cà vạt",shape:"tie",color:"#6399DF",long:true},
+ {name:"chiếc ống hút",shape:"straw",color:"#38B9A2",long:false},
+ {name:"chiếc khăn quàng",shape:"scarf",color:"#A47CDD",long:true},
+ {name:"chiếc xúc xích",shape:"sausage",color:"#D97555",long:false}
+];
+
+let index=0;
+let score=0;
+let current=questions[0];
+
+let longSide=0;
+let correctSide=0;
+let selected=-1;
+
+let running=false;
+let starting=false;
+let locked=false;
+let finished=false;
+
+let hover=-1;
+let holdStart=0;
+let holdProgress=0;
+let readyAt=0;
+let needsExit=true;
+
+let cameraEnabled=false;
+let hands;
+let handVisible=false;
+let handX=0;
+let handY=0;
+let lastHandTime=0;
+
+let particles=[];
+let trainProgress=0;
+let lastTime=performance.now();
+
+let audioContext;
+let speechToken=0;
+
+// =================================
+// GIỌNG ĐỌC TIẾNG VIỆT
+// =================================
+
+function speak(text,callback){
+
+ const token=++speechToken;
+
+ if(!("speechSynthesis" in window)){
+  if(callback)callback();
+  return;
+ }
+
+ speechSynthesis.cancel();
+
+ const u=new SpeechSynthesisUtterance(text);
+
+ u.lang="vi-VN";
+ u.rate=0.85;
+ u.pitch=1.15;
+
+ const voice=speechSynthesis.getVoices().find(
+  v=>v.lang.toLowerCase().startsWith("vi")
+ );
+
+ if(voice)u.voice=voice;
+
+ const done=()=>{
+  if(token===speechToken&&callback){
+   callback();
+  }
+ };
+
+ u.onend=done;
+ u.onerror=done;
+
+ speechSynthesis.speak(u);
+}
+
+function repeatQuestion(){
+
+ if(!running||locked||finished)return;
+
+ readyAt=performance.now()+3500;
+
+ hover=-1;
+ holdStart=0;
+ holdProgress=0;
+
+ const oldIndex=index;
+
+ speak(
+  "Bé hãy chọn "+current.name+" "+
+  (current.long?"dài hơn":"ngắn hơn"),
+  ()=>{
+   if(index===oldIndex&&!locked){
+    readyAt=performance.now()+250;
+   }
+  }
+ );
+}
+
+// =================================
+// ÂM THANH CÒI TÀU
+// =================================
+
+function playWhistle(){
+
+ try{
+
+  if(!audioContext)return;
+
+  const now=audioContext.currentTime;
+
+  [520,680,820].forEach((f,i)=>{
+
+   const osc=audioContext.createOscillator();
+   const gain=audioContext.createGain();
+
+   osc.connect(gain);
+   gain.connect(audioContext.destination);
+
+   osc.type="sine";
+   osc.frequency.value=f;
+
+   const t=now+i*0.14;
+
+   gain.gain.setValueAtTime(0.07,t);
+   gain.gain.exponentialRampToValueAtTime(
+    0.001,t+0.23
+   );
+
+   osc.start(t);
+   osc.stop(t+0.23);
+  });
+
+ }catch(e){}
+}
+
+// =================================
+// MEDIAPIPE HANDS
+// =================================
+
+async function setupCamera(){
+
+ const stream=
+  await navigator.mediaDevices.getUserMedia({
+   video:{
+    width:640,
+    height:480,
+    facingMode:"user"
+   },
+   audio:false
+  });
+
+ video.srcObject=stream;
+ await video.play();
+
+ hands=new Hands({
+  locateFile:file=>
+   "https://cdn.jsdelivr.net/npm/@mediapipe/hands/"+file
+ });
+
+ hands.setOptions({
+  maxNumHands:1,
+  modelComplexity:1,
+  minDetectionConfidence:0.6,
+  minTrackingConfidence:0.6
+ });
+
+ hands.onResults(onHandResults);
+
+ cameraEnabled=true;
+
+ async function detect(){
+
+  if(!cameraEnabled)return;
+
+  try{
+   if(video.readyState>=2){
+    await hands.send({image:video});
+   }
+  }catch(error){
+   console.error(error);
+  }
+
+  requestAnimationFrame(detect);
+ }
+
+ detect();
+}
+
+function onHandResults(results){
+
+ const list=results.multiHandLandmarks;
+
+ if(!list||!list.length){
+
+  handVisible=false;
+  hover=-1;
+  holdStart=0;
+  holdProgress=0;
+  needsExit=true;
+
+  document.getElementById("status").textContent=
+   "Bé đưa bàn tay vào camera nhé";
+
+  return;
+ }
+
+ lastHandTime=performance.now();
+
+ const finger=list[0][8];
+
+ // Tọa độ camera dạng gương
+ const nx=1-finger.x;
+ const ny=finger.y;
+
+ const tx=Math.max(
+  0,Math.min(W,(nx-0.10)/0.80*W)
+ );
+
+ const ty=Math.max(
+  0,Math.min(H,(ny-0.10)/0.80*H)
+ );
+
+ if(!handVisible){
+
+  handX=tx;
+  handY=ty;
+
+ }else{
+
+  handX=handX*0.6+tx*0.4;
+  handY=handY*0.6+ty*0.4;
+ }
+
+ handVisible=true;
+
+ document.getElementById("status").textContent=
+  "✓ Đã nhận diện bàn tay";
+
+ updateSelection(handX,handY);
+}
+
+// =================================
+// KHỞI ĐỘNG TRÒ CHƠI
+// =================================
+
+async function startGame(useCamera){
+
+ if(starting||running)return;
+
+ starting=true;
+
+ try{
+  audioContext=new (
+   window.AudioContext||
+   window.webkitAudioContext
+  )();
+
+  await audioContext.resume();
+ }catch(e){}
+
+ speak("Chào mừng bé đến chuyến tàu cầu vồng");
+
+ if(useCamera){
+
+  try{
+
+   await setupCamera();
+
+  }catch(error){
+
+   cameraEnabled=false;
+
+   if(video.srcObject){
+    video.srcObject.getTracks().forEach(t=>t.stop());
+    video.srcObject=null;
+   }
+
+   alert(
+    "Không mở được camera. "+
+    "Bé có thể chơi bằng chuột."
+   );
+  }
+ }
+
+ if(!cameraEnabled){
+
+  video.style.display="none";
+
+  document.getElementById("status").textContent=
+   "Chế độ chuột";
+ }
+
+ document.getElementById("overlay").style.display=
+  "none";
+
+ running=true;
+ starting=false;
+
+ loadQuestion();
+}
+
+function loadQuestion(){
+
+ if(index>=questions.length){
+  finishGame();
+  return;
+ }
+
+ current=questions[index];
+
+ longSide=Math.random()<0.5?0:1;
+
+ correctSide=current.long
+  ?longSide:1-longSide;
+
+ selected=-1;
+ hover=-1;
+ locked=false;
+ holdStart=0;
+ holdProgress=0;
+ needsExit=true;
+
+ document.getElementById("question").textContent=
+  "Bé hãy chọn "+current.name+" "+
+  (current.long?"DÀI HƠN":"NGẮN HƠN")+"!";
+
+ repeatQuestion();
+}
+
+// =================================
+// HÀM VẼ CƠ BẢN
+// =================================
+
+function rect(x,y,w,h,r,color){
+
+ if(w<=0||h<=0)return;
+
+ ctx.fillStyle=color;
+ ctx.beginPath();
+
+ ctx.roundRect(
+  x,y,w,h,
+  Math.max(0,Math.min(r,w/2,h/2))
+ );
+
+ ctx.fill();
+}
+
+function circle(x,y,r,color){
+
+ ctx.fillStyle=color;
+ ctx.beginPath();
+ ctx.arc(x,y,r,0,Math.PI*2);
+ ctx.fill();
+}
+
+function ellipse(x,y,rx,ry,color){
+
+ ctx.fillStyle=color;
+ ctx.beginPath();
+ ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);
+ ctx.fill();
+}
+
+function emoji(symbol,x,y,size){
+
+ ctx.font=size+"px Arial";
+ ctx.textAlign="center";
+ ctx.textBaseline="middle";
+ ctx.fillText(symbol,x,y);
+}
+
+function polygon(points,color){
+
+ ctx.fillStyle=color;
+ ctx.beginPath();
+
+ points.forEach((p,i)=>{
+
+  if(i===0)ctx.moveTo(p[0],p[1]);
+  else ctx.lineTo(p[0],p[1]);
+
+ });
+
+ ctx.closePath();
+ ctx.fill();
+}
+
+// =================================
+// BỐI CẢNH CẦU VỒNG
+// =================================
+
+function drawBackground(){
+
+ const sky=ctx.createLinearGradient(0,0,0,H);
+
+ sky.addColorStop(0,"#83D5FF");
+ sky.addColorStop(0.6,"#E2F8FF");
+ sky.addColorStop(1,"#A6DD89");
+
+ ctx.fillStyle=sky;
+ ctx.fillRect(0,0,W,H);
+
+ circle(W*0.90,H*0.16,H*0.055,"#FFE477");
+
+ emoji("☁️",W*0.10,H*0.18,H*0.11);
+ emoji("☁️",W*0.76,H*0.20,H*0.10);
+
+ const colors=[
+  "#F58CA3","#FFB977","#FFE47B",
+  "#8AD6A1","#7FC9F1","#B49BE6"
+ ];
+
+ colors.forEach((color,i)=>{
+
+  ctx.strokeStyle=color;
+  ctx.lineWidth=H*0.014;
+
+  ctx.beginPath();
+
+  ctx.arc(
+   W/2,H*0.39,
+   H*(0.25-i*0.015),
+   Math.PI,Math.PI*2
+  );
+
+  ctx.stroke();
+ });
+
+ // Đồi cỏ
+ ellipse(
+  W*0.15,H*0.58,
+  W*0.43,H*0.30,
+  "#B6E49B"
+ );
+
+ ellipse(
+  W*0.85,H*0.58,
+  W*0.43,H*0.30,
+  "#9ED78C"
+ );
+
+ ctx.fillStyle="#A3D982";
+ ctx.fillRect(0,H*0.72,W,H*0.28);
+
+ // Cây và hoa
+ emoji("🌳",W*0.055,H*0.39,H*0.17);
+ emoji("🌳",W*0.95,H*0.39,H*0.17);
+
+ for(let i=0;i<8;i++){
+
+  emoji(
+   ["🌷","🌼","🌻"][i%3],
+   W*(0.05+i*0.125),
+   H*0.78,
+   H*0.045
+  );
+ }
+}
+
+// =================================
+// BỐ TRÍ HAI KHAY ĐỒ VẬT
+// =================================
+
+function cardX(){return W*0.12}
+function cardWidth(){return W*0.76}
+function cardHeight(){return H*0.235}
+
+function cardY(side){
+ return H*(side===0?0.245:0.505);
+}
+
+// Cả hai đồ vật cùng điểm bắt đầu
+function objectStartX(){return W*0.19}
+
+function objectY(side){
+ return cardY(side)+cardHeight()/2;
+}
+
+function longLength(){return W*0.60}
+
+function objectThickness(){
+ return Math.min(H*0.105,W*0.09);
+}
+
+// =================================
+// VẼ ĐỒ VẬT THEO CHIỀU DÀI
+// =================================
+
+function drawObject(shape,x,y,L,T,color){
+
+ ctx.save();
+
+ ctx.translate(x,y);
+
+ const h=T;
+
+ // Chỉ L thay đổi giữa hai vật.
+ // T giữ nguyên.
+
+ switch(shape){
+
+ case "towel":
+ case "scarf":
+
+  rect(0,-h/2,L,h,8,color);
+
+  rect(
+   h*0.12,-h*0.40,
+   L-h*0.24,h*0.10,
+   3,"#FFFFFF55"
+  );
+
+  rect(
+   h*0.15,-h/2,
+   h*0.10,h,2,"#FFFFFF66"
+  );
+
+  rect(
+   L-h*0.25,-h/2,
+   h*0.10,h,2,"#FFFFFF66"
+  );
+
+  if(shape==="scarf"){
+
+   for(let i=0;i<5;i++){
+
+    rect(
+     0,-h/2+i*h/5,
+     h*0.13,h*0.10,
+     2,"#FFFFFF88"
+    );
+
+    rect(
+     L-h*0.13,-h/2+i*h/5,
+     h*0.13,h*0.10,
+     2,"#FFFFFF88"
+    );
+   }
+  }
+
+  break;
+
+ case "brush":
+
+  // Tay cầm
+  rect(
+   0,-h*0.13,
+   L,h*0.30,
+   h*0.14,color
+  );
+
+  // Đầu bàn chải giữ nguyên kích thước
+  rect(
+   0,-h*0.28,
+   h*0.95,h*0.45,
+   7,color
+  );
+
+  for(let i=0;i<7;i++){
+
+   rect(
+    h*0.07+i*h*0.115,
+    -h*0.58,
+    h*0.08,h*0.32,
+    3,i%2?"#B9F3DD":"#FFFFFF"
+   );
+  }
+
+  rect(
+   L-h*0.75,-h*0.06,
+   h*0.55,h*0.10,
+   4,"#FFFFFF66"
+  );
+
+  break;
+
+ case "spoon":
+
+  // Cán thìa
+  rect(
+   h*0.55,-h*0.13,
+   L-h*0.55,h*0.26,
+   8,color
+  );
+
+  // Lòng thìa không thay đổi
+  ellipse(
+   h*0.48,0,
+   h*0.48,h*0.36,color
+  );
+
+  ellipse(
+   h*0.46,-h*0.05,
+   h*0.34,h*0.23,"#FFE6A3"
+  );
+
+  break;
+
+ case "chopstick":
+
+  polygon([
+   [0,-h*0.10],
+   [L,-h*0.18],
+   [L,h*0.18],
+   [0,h*0.10]
+  ],color);
+
+  rect(
+   L-h*0.30,-h*0.18,
+   h*0.12,h*0.36,
+   2,"#E8B76D"
+  );
+
+  break;
+
+ case "comb":
+
+  rect(
+   0,-h*0.48,
+   L,h*0.28,
+   7,color
+  );
+
+  const step=h*0.17;
+
+  for(let i=h*0.05;i<L-h*0.08;i+=step){
+
+   rect(
+    i,-h*0.25,
+    h*0.09,h*0.65,
+    4,color
+   );
+  }
+
+  break;
+
+ case "pencil":
+
+  const tip=h*0.65;
+
+  rect(
+   0,-h*0.30,
+   L-tip,h*0.60,
+   5,color
+  );
+
+  rect(
+   h*0.38,-h*0.13,
+   L-tip-h*0.38,h*0.12,
+   3,"#FFFFFF55"
+  );
+
+  rect(
+   0,-h*0.30,
+   h*0.32,h*0.60,
+   5,"#F18DAA"
+  );
+
+  rect(
+   h*0.30,-h*0.30,
+   h*0.15,h*0.60,
+   2,"#C5D1D6"
+  );
+
+  polygon([
+   [L-tip,-h*0.30],
+   [L,0],
+   [L-tip,h*0.30]
+  ],"#D8AE7B");
+
+  polygon([
+   [L-h*0.20,-h*0.09],
+   [L,0],
+   [L-h*0.20,h*0.09]
+  ],"#444444");
+
+  break;
+
+ case "ribbon":
+
+  polygon([
+   [0,-h*0.40],
+   [L,-h*0.40],
+   [L-h*0.25,0],
+   [L,h*0.40],
+   [0,h*0.40]
+  ],color);
+
+  rect(
+   h*0.08,-h*0.29,
+   L-h*0.40,h*0.09,
+   3,"#FFFFFF55"
+  );
+
+  break;
+
+ case "belt":
+
+  rect(
+   0,-h*0.30,
+   L,h*0.60,
+   8,color
+  );
+
+  ctx.strokeStyle="#FFD775";
+  ctx.lineWidth=h*0.09;
+
+  ctx.strokeRect(
+   h*0.08,-h*0.40,
+   h*0.60,h*0.80
+  );
+
+  for(let i=0;i<4;i++){
+
+   circle(
+    L-h*0.25-i*h*0.22,
+    0,h*0.045,"#744E35"
+   );
+  }
+
+  break;
+
+ case "tie":
+
+  polygon([
+   [0,-h*0.24],
+   [h*0.50,-h*0.24],
+   [h*0.65,-h*0.12],
+   [L-h*0.45,-h*0.48],
+   [L,0],
+   [L-h*0.45,h*0.48],
+   [h*0.65,h*0.12],
+   [h*0.50,h*0.24],
+   [0,h*0.24]
+  ],color);
+
+  rect(
+   h*0.10,-h*0.22,
+   h*0.30,h*0.44,
+   4,"#4477BA"
+  );
+
+  break;
+
+ case "straw":
+
+  rect(
+   0,-h*0.17,
+   L,h*0.34,
+   h*0.08,color
+  );
+
+  rect(
+   h*0.06,-h*0.12,
+   L-h*0.12,h*0.07,
+   2,"#FFFFFF66"
+  );
+
+  break;
+
+ case "sausage":
+
+  rect(
+   0,-h*0.36,
+   L,h*0.72,
+   h*0.36,color
+  );
+
+  rect(
+   h*0.25,-h*0.22,
+   L-h*0.50,h*0.10,
+   4,"#FFFFFF44"
+  );
+
+  break;
+ }
+
+ ctx.restore();
+}
+
+// =================================
+// VẼ HAI KHAY SO SÁNH
+// =================================
+
+function drawCard(side){
+
+ const x=cardX();
+ const y=cardY(side);
+ const w=cardWidth();
+ const h=cardHeight();
+
+ const active=hover===side;
+
+ const success=
+  locked&&selected===side&&side===correctSide;
+
+ const wrong=
+  locked&&selected===side&&side!==correctSide;
+
+ const bg=success
+  ?"#D8F6BC"
+  :wrong
+  ?"#FFE1D7"
+  :active
+  ?"#FFF0B1"
+  :"#FFFAED";
+
+ // Bóng đổ
+ rect(
+  x+5,y+7,w,h,25,"#00000018"
+ );
+
+ rect(x,y,w,h,25,bg);
+
+ ctx.strokeStyle=active
+  ?"#FFB82C":"#FFFFFF";
+
+ ctx.lineWidth=active?7:4;
+
+ ctx.beginPath();
+ ctx.roundRect(x,y,w,h,25);
+ ctx.stroke();
+
+ // Vạch chuẩn đầu vật
+ ctx.strokeStyle="#B4A68C";
+ ctx.lineWidth=2;
+ ctx.setLineDash([7,6]);
+
+ ctx.beginPath();
+
+ ctx.moveTo(objectStartX(),y+10);
+ ctx.lineTo(objectStartX(),y+h-10);
+
+ ctx.stroke();
+ ctx.setLineDash([]);
+
+ // Chiều dài thay đổi, chiều rộng cố định
+ const L=longLength()*
+  (side===longSide?1:SHORT_RATIO);
+
+ drawObject(
+  current.shape,
+  objectStartX(),
+  objectY(side),
+  L,
+  objectThickness(),
+  current.color
+ );
+
+ if(success){
+
+  emoji(
+   "⭐",x+w*0.92,
+   y+h*0.20,H*0.06
+  );
+ }
+
+ if(active&&!locked){
+
+  rect(
+   x+w*0.08,y+h-12,
+   w*0.84,9,5,"#E5DDC6"
+  );
+
+  rect(
+   x+w*0.08,y+h-12,
+   w*0.84*holdProgress,
+   9,5,"#FFBA35"
+  );
+ }
+}
+
+// =================================
+// ĐOÀN TÀU CẦU VỒNG
+// =================================
+
+function drawTrain(dt){
+
+ trainProgress+=
+  (score/questions.length-trainProgress)*
+  Math.min(1,dt*3);
+
+ const y=H*0.865;
+
+ // Đường ray
+ ctx.strokeStyle="#857467";
+ ctx.lineWidth=5;
+
+ ctx.beginPath();
+ ctx.moveTo(0,y+H*0.035);
+ ctx.lineTo(W,y+H*0.035);
+ ctx.stroke();
+
+ ctx.beginPath();
+ ctx.moveTo(0,y+H*0.055);
+ ctx.lineTo(W,y+H*0.055);
+ ctx.stroke();
+
+ for(let i=0;i<30;i++){
+
+  rect(
+   i*W/30,y+H*0.025,
+   W*0.012,H*0.04,
+   2,"#B59570"
+  );
+ }
+
+ const s=H*0.10;
+
+ const x=W*0.09+
+  trainProgress*W*0.69;
+
+ // Toa tàu chở quà
+ const colors=[
+  "#E978A0","#FFCC57","#7ACDB0"
+ ];
+
+ for(let i=0;i<3;i++){
+
+  const tx=x-s*(i+1)*0.88;
+
+  rect(
+   tx-s*0.35,y-s*0.48,
+   s*0.72,s*0.43,
+   7,colors[i]
+  );
+
+  circle(
+   tx-s*0.20,y-s*0.02,
+   s*0.13,"#465C70"
+  );
+
+  circle(
+   tx+s*0.20,y-s*0.02,
+   s*0.13,"#465C70"
+  );
+
+  if(score>i){
+
+   emoji(
+    "🎁",tx,y-s*0.55,s*0.43
+   );
+  }
+ }
+
+ // Đầu tàu
+ rect(
+  x-s*0.42,y-s*0.62,
+  s*0.84,s*0.55,
+  12,"#53B9DC"
+ );
+
+ rect(
+  x-s*0.36,y-s*0.95,
+  s*0.42,s*0.55,
+  8,"#F7C956"
+ );
+
+ rect(
+  x-s*0.28,y-s*0.85,
+  s*0.25,s*0.24,
+  5,"#E6F8FF"
+ );
+
+ rect(
+  x+s*0.16,y-s*0.84,
+  s*0.15,s*0.32,
+  4,"#E87599"
+ );
+
+ circle(
+  x+s*0.30,y-s*0.34,
+  s*0.25,"#FFF4D7"
+ );
+
+ // Khuôn mặt đầu tàu
+ circle(
+  x+s*0.24,y-s*0.39,
+  s*0.025,"#333333"
+ );
+
+ circle(
+  x+s*0.36,y-s*0.39,
+  s*0.025,"#333333"
+ );
+
+ ctx.strokeStyle="#C77D55";
+ ctx.lineWidth=2;
+
+ ctx.beginPath();
+
+ ctx.arc(
+  x+s*0.30,y-s*0.32,
+  s*0.075,0,Math.PI
+ );
+
+ ctx.stroke();
+
+ circle(
+  x-s*0.25,y-s*0.03,
+  s*0.16,"#465C70"
+ );
+
+ circle(
+  x+s*0.23,y-s*0.03,
+  s*0.16,"#465C70"
+ );
+
+ // Khói tàu
+ for(let i=0;i<3;i++){
+
+  const t=
+   (performance.now()*0.0008+i/3)%1;
+
+  circle(
+   x+s*0.22-t*s*0.65,
+   y-s*(0.95+t*0.50),
+   s*(0.08+t*0.10),
+   "#FFFFFF99"
+  );
+ }
+
+ // Ngôi nhà đích
+ emoji(
+  "🏠",W*0.92,
+  y-H*0.06,H*0.14
+ );
+}
+
+// =================================
+// NHẬN DIỆN ĐÁP ÁN
+// =================================
+
+function getSide(x,y){
+
+ for(let side=0;side<2;side++){
+
+  if(
+   x>=cardX()&&
+   x<=cardX()+cardWidth()&&
+   y>=cardY(side)&&
+   y<=cardY(side)+cardHeight()
+  ){
+   return side;
+  }
+ }
+
+ return -1;
+}
+
+function updateSelection(x,y){
+
+ if(!running||locked||finished)return;
+
+ const side=getSide(x,y);
+
+ if(side===-1){
+
+  needsExit=false;
+  hover=-1;
+  holdStart=0;
+  holdProgress=0;
+
+  return;
+ }
+
+ if(needsExit||performance.now()<readyAt){
+
+  hover=-1;
+  holdStart=0;
+  holdProgress=0;
+
+  return;
+ }
+
+ if(side!==hover||holdStart===0){
+
+  hover=side;
+  holdStart=performance.now();
+ }
+
+ holdProgress=Math.min(
+  (performance.now()-holdStart)/HOLD_TIME,
+  1
+ );
+
+ if(holdProgress>=1){
+
+  choose(side);
+ }
+}
+
+// =================================
+// KIỂM TRA ĐÁP ÁN
+// =================================
+
+function choose(side){
+
+ if(
+  !running||locked||finished||
+  performance.now()<readyAt
+ )return;
+
+ locked=true;
+ selected=side;
+ hover=side;
+
+ const feedback=
+  document.getElementById("feedback");
+
+ feedback.style.display="block";
+
+ if(side===correctSide){
+
+  score++;
+
+  document.getElementById("score").textContent=
+   "⭐ "+score+"/"+questions.length;
+
+  feedback.style.color="#249759";
+
+  feedback.textContent=
+   "🎉 CHÍNH XÁC! TÀU ĐI TIẾP NÀO!";
+
+  playWhistle();
+
+  speak(
+   "Chính xác! Đây là "+current.name+" "+
+   (current.long?"dài hơn":"ngắn hơn")+
+   ". Bé giỏi quá!"
+  );
+
+  createStars(
+   W/2,objectY(side)
+  );
+
+  setTimeout(()=>{
+
+   feedback.style.display="none";
+
+   index++;
+   loadQuestion();
+
+  },3500);
+
+ }else{
+
+  feedback.style.color="#C58B25";
+
+  feedback.textContent=
+   "💛 Bé quan sát và thử lại nhé!";
+
+  speak(
+   "Bé hãy nhìn kỹ chiều dài "+
+   "và thử lại nhé"
+  );
+
+  setTimeout(()=>{
+
+   feedback.style.display="none";
+
+   locked=false;
+   selected=-1;
+   hover=-1;
+   holdStart=0;
+   holdProgress=0;
+   needsExit=true;
+
+   repeatQuestion();
+
+  },2300);
+ }
+}
+
+// =================================
+// HIỆU ỨNG NGÔI SAO
+// =================================
+
+function createStars(x,y){
+
+ for(let i=0;i<75;i++){
+
+  particles.push({
+
+   x:x,
+   y:y,
+
+   vx:(Math.random()-0.5)*550,
+   vy:-Math.random()*420,
+
+   life:1.5+Math.random(),
+
+   size:15+Math.random()*25,
+
+   icon:["⭐","✨","🌟","🎁"][i%4]
+  });
+ }
+}
+
+function drawStars(dt){
+
+ particles=particles.filter(p=>p.life>0);
+
+ for(const p of particles){
+
+  p.x+=p.vx*dt;
+  p.y+=p.vy*dt;
+  p.vy+=220*dt;
+  p.life-=dt;
+
+  ctx.globalAlpha=Math.min(1,p.life);
+
+  emoji(p.icon,p.x,p.y,p.size);
+ }
+
+ ctx.globalAlpha=1;
+}
+
+// =================================
+// CHÌA KHÓA VÀNG ĐIỀU KHIỂN
+// =================================
+
+function drawCursor(){
+
+ if(!handVisible||!running||finished)return;
+
+ const s=Math.min(W*0.06,H*0.085);
+
+ circle(
+  handX,handY,s*0.38,
+  "#FFF0A799"
+ );
+
+ emoji(
+  "🔑",
+  handX+s*0.15,
+  handY+s*0.15,
+  s
+ );
+
+ if(hover!==-1&&!locked){
+
+  ctx.strokeStyle="#FFB72E";
+  ctx.lineWidth=6;
+
+  ctx.beginPath();
+
+  ctx.arc(
+   handX,handY,s*0.45,
+   -Math.PI/2,
+   -Math.PI/2+holdProgress*Math.PI*2
+  );
+
+  ctx.stroke();
+ }
+}
+
+// =================================
+// CHƠI BẰNG CHUỘT HOẶC CẢM ỨNG
+// =================================
+
+function pointerPosition(e){
+
+ const r=canvas.getBoundingClientRect();
+
+ return{
+  x:(e.clientX-r.left)*W/r.width,
+  y:(e.clientY-r.top)*H/r.height
+ };
+}
+
+canvas.addEventListener("pointermove",e=>{
+
+ if(cameraEnabled)return;
+
+ const p=pointerPosition(e);
+
+ handX=p.x;
+ handY=p.y;
+ handVisible=true;
+
+ if(!locked){
+
+  hover=getSide(p.x,p.y);
+ }
+});
+
+canvas.addEventListener("pointerdown",e=>{
+
+ if(cameraEnabled)return;
+
+ const p=pointerPosition(e);
+
+ const side=getSide(p.x,p.y);
+
+ if(side!==-1)choose(side);
+});
+
+canvas.addEventListener("pointerleave",()=>{
+
+ if(!cameraEnabled){
+
+  handVisible=false;
+
+  if(!locked)hover=-1;
+ }
+});
+
+// =================================
+// VÒNG LẶP TRÒ CHƠI
+// =================================
+
+function animate(now){
+
+ const dt=Math.min(
+  (now-lastTime)/1000,0.05
+ );
+
+ lastTime=now;
+
+ if(
+  cameraEnabled&&
+  now-lastHandTime>600
+ ){
+
+  handVisible=false;
+  hover=-1;
+  holdStart=0;
+  holdProgress=0;
+  needsExit=true;
+ }
+
+ drawBackground();
+
+ if(running&&!finished){
+
+  drawCard(0);
+  drawCard(1);
+
+  drawStars(dt);
+  drawCursor();
+ }
+
+ drawTrain(dt);
+
+ requestAnimationFrame(animate);
+}
+
+requestAnimationFrame(animate);
+
+// =================================
+// TOÀN MÀN HÌNH
+// =================================
+
+function fullScreen(){
+
+ if(!document.fullscreenElement){
+
+  document.documentElement
+   .requestFullscreen?.();
+
+ }else{
+
+  document.exitFullscreen?.();
+ }
+}
+
+// =================================
+// KẾT THÚC TRÒ CHƠI
+// =================================
+
+function finishGame(){
+
+ finished=true;
+ running=false;
+ cameraEnabled=false;
+
+ if(video.srcObject){
+
+  video.srcObject.getTracks().forEach(
+   t=>t.stop()
+  );
+
+  video.srcObject=null;
+ }
+
+ speak(
+  "Chúc mừng bé! "+
+  "Chuyến tàu đã mang đủ "+
+  "mười hai món quà về nhà. "+
+  "Bé thật tuyệt vời!"
+ );
+
+ document.getElementById("panel").innerHTML=`
+  <div style="font-size:80px">🚂🎁🏠</div>
+
+  <h1>CHÚC MỪNG BÉ!</h1>
+
+  <h2>BÉ LÀ NGƯỜI LÁI TÀU XUẤT SẮC</h2>
+
+  <p>Bé nhận được ${score}/12 ngôi sao!</p>
+
+  <div style="font-size:45px">🌈⭐🏆⭐🌈</div>
+
+  <br>
+
+  <button onclick="location.reload()">
+   🚂 Chơi lại
+  </button>
+ `;
+
+ document.getElementById("overlay").style.display=
+  "flex";
+}
+
+</script>
+</body>
+</html>
